@@ -10,7 +10,7 @@ import streamlit as st
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
 from models import Message, DDxResult
-from llm_client import LLMClient
+from llm_client import LLMClient, LLMError
 from agents.base_prompt import SYSTEM_PROMPT as BASE_PROMPT
 from agents.structured_prompt import SYSTEM_PROMPT as STRUCTURED_PROMPT
 from agents.dynamic_prompt import SYSTEM_PROMPT as DYNAMIC_PROMPT
@@ -169,10 +169,16 @@ with tab_chat:
                     system_prompt = SYSTEM_PROMPTS.get(arm, BASE_PROMPT)
                     
                     import asyncio
-                    response_text = asyncio.run(
-                        llm_client.generate(system_prompt=system_prompt, messages=st.session_state.messages)
-                    )
-                    
+                    try:
+                        response_text = asyncio.run(
+                            llm_client.generate(system_prompt=system_prompt, messages=st.session_state.messages)
+                        )
+                    except LLMError:
+                        response_text = ""
+                        st.session_state.messages.pop()  # drop the unanswered message so history stays consistent
+                        st.error("The AI service is temporarily unavailable. Please try again shortly.")
+                        st.stop()
+
                     cleaned_text = response_text.strip()
                     if "```json" in cleaned_text:
                         cleaned_text = cleaned_text.split("```json")[1].split("```")[0].strip()
