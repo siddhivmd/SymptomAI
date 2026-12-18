@@ -26,11 +26,17 @@ export interface PlainExplanation {
   next_steps: string;
 }
 
+export interface RedFlag {
+  id: string;
+  label: string;
+}
+
 export interface ChatResponse {
   message: string;
   complete: boolean;
   ddx_result: DDxResult | null;
   explanation?: PlainExplanation | null;
+  red_flags?: RedFlag[];
 }
 
 export interface HealthResponse {

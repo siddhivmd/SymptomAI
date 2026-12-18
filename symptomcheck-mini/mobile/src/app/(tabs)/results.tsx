@@ -26,7 +26,9 @@ export default function ResultsScreen() {
         setError(null);
       })
       .catch((err) => {
-        if (active) setError(err instanceof ApiError ? err.message : "Couldn't load results.");
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 404) setError("Benchmark results are being regenerated. Check back soon.");
+        else setError(err instanceof ApiError ? err.message : "Couldn't load results.");
       })
       .finally(() => {
         if (active) setLoading(false);
