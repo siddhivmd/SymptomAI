@@ -3,8 +3,8 @@ services:
     name: symptomcheck-mini-backend
     env: python
     rootDir: symptomcheck-mini
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r requirements-backend.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
     envVars:
       - key: GROQ_API_KEY
         sync: false

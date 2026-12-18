@@ -242,7 +242,11 @@
       }, CHAT_TIMEOUT_MS);
 
       if (res.status === 429) throw new Error("Rate limit reached (10 messages per minute). Wait a moment and try again.");
-      if (!res.ok) throw new Error(`The backend returned an error (HTTP ${res.status}).`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        const detail = body && typeof body.detail === "string" ? body.detail : null;
+        throw new Error(detail || `The backend returned an error (HTTP ${res.status}).`);
+      }
 
       const data = await res.json();
       markOnline();

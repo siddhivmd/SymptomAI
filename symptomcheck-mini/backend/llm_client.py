@@ -23,6 +23,10 @@ def token_cap(model: str, max_tokens: int) -> int:
         return max_tokens + REASONING_HEADROOM
     return max_tokens
 
+class LLMError(Exception):
+    """Raised when the LLM provider call fails, so callers can return a proper error instead of a fake reply."""
+
+
 class LLMClient:
     """
     LLMClient wrapping Groq API with async & sync generate capabilities
@@ -46,8 +50,9 @@ class LLMClient:
 
         if not self.use_mock:
             try:
-                from groq import Groq
+                from groq import Groq, AsyncGroq
                 self.client = Groq(api_key=self.api_key)
+                self.async_client = AsyncGroq(api_key=self.api_key)
             except Exception as e:
                 logger.warning(f"Failed to initialize Groq client ({e}). Fallback to mock.")
                 self.use_mock = True
@@ -58,15 +63,13 @@ class LLMClient:
         """
         Async generation method taking system_prompt and message history list.
         Allows model override and max_tokens capping.
+        Raises LLMError if the provider call fails.
         """
         if self.use_mock:
             patient_text = " ".join([m.get("content", "") for m in messages if isinstance(m, dict)])
             return f"Mock response for input: {patient_text[:100]}"
 
         try:
-            from groq import AsyncGroq
-            async_client = AsyncGroq(api_key=self.api_key)
-
             chat_messages = [{"role": "system", "content": system_prompt}]
             for msg in messages:
                 role = "user" if msg.get("role") in ["user", "patient"] else "assistant"
@@ -80,11 +83,11 @@ class LLMClient:
             if max_tokens:
                 kwargs["max_tokens"] = token_cap(kwargs["model"], max_tokens)
 
-            response = await async_client.chat.completions.create(**kwargs)
+            response = await self.async_client.chat.completions.create(**kwargs)
             return response.choices[0].message.content or ""
         except Exception as e:
             logger.error(f"Groq API async generate error: {e}")
-            return f"Error during generation: {e}"
+            raise LLMError(str(e)) from e
 
     def generate_text(self, prompt: str, system_instruction: Optional[str] = None, model: Optional[str] = None, max_tokens: Optional[int] = 450) -> str:
         """Synchronous text generation with optional system_instruction, model override, and max_tokens capping."""
@@ -140,9 +143,6 @@ class LLMClient:
             response = client.chat.completions.create(**kwargs)
             content = response.choices[0].message.content or "{}"
             return json.loads(content)
-        except Exception as e:
-            logger.error(f"Groq API Call failed ({e}). Falling back to mock engine.")
-            return self._generate_mock_response(prompt, response_schema)
         except Exception as e:
             logger.error(f"Groq API Call failed ({e}). Falling back to mock engine.")
             return self._generate_mock_response(prompt, response_schema)

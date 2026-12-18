@@ -35,7 +35,11 @@ async function request<T>(path: string, init: RequestInit, timeoutMs: number): P
   if (res.status === 429) {
     throw new ApiError("Too many messages (limit is 10 per minute). Wait a moment and try again.", 429);
   }
-  if (!res.ok) throw new ApiError(`The backend returned an error (HTTP ${res.status}).`, res.status);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const detail = typeof body?.detail === "string" ? body.detail : null;
+    throw new ApiError(detail || `The backend returned an error (HTTP ${res.status}).`, res.status);
+  }
   return (await res.json()) as T;
 }
 

@@ -1,0 +1,16 @@
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.env
+.env.*
+!.env.example
+.git
+mobile/
+web/
+frontend/
+tests/
+backend/tests/
+eval/
+!eval/synthetic_cases.json
+!eval/results/results.csv
+*.md

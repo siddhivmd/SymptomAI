@@ -1,0 +1,34 @@
+# SymptomAI / SymptomCheck-Mini
+
+Educational AI symptom checker + benchmark comparing 3 prompting "arms" (base, structured, dynamic) for differential diagnosis (DDx). Not a medical device.
+
+## Layout (all code lives in `symptomcheck-mini/`)
+- `backend/` — FastAPI API (Python 3.10+)
+  - `main.py` — endpoints: `GET /health`, `POST /chat` (main, stateless: client sends full history), `GET /api/results`, `GET /api/cases`; legacy `POST /api/chat` + in-memory `sessions`
+  - `llm_client.py` — Groq wrapper; mock mode when `GROQ_API_KEY` missing. Models via `GROQ_AGENT_MODEL` (default `openai/gpt-oss-120b`) / `GROQ_SCAFFOLD_MODEL` (`openai/gpt-oss-20b`)
+  - `models.py` — Pydantic schemas (`DDxResult`, `PlainExplanation`, ...)
+  - `agents/*_prompt.py` — system prompt per arm (`SYSTEM_PROMPT`) + legacy agent classes
+- `web/` — static vanilla JS frontend (Vercel/Netlify). `build.mjs` writes `dist/config.js` from `BACKEND_URL` env and copies eval results
+- `mobile/` — Expo / React Native (expo-router, TS). Backend URL from `EXPO_PUBLIC_BACKEND_URL`
+- `frontend/app.py` — Streamlit demo (older UI)
+- `eval/` — benchmark: `run_eval.py`, `synthetic_cases.json` (18 cases), LLM auto-rater, `results/`
+- `tests/`, `backend/tests/` — pytest (LLM mocked)
+- Root: `render.yaml` (backend on Render), `.github/workflows/` (test.yml CI, eval.yml auto-commits results)
+
+## Commands (run from `symptomcheck-mini/`)
+- Install: `pip install -r requirements.txt` (dev: everything) / `requirements-backend.txt` (API runtime only)
+- Backend: `uvicorn backend.main:app --reload --port 8000`
+- Docker: `docker build -t symptomcheck-backend .` then `docker run -d --env-file .env -p 127.0.0.1:8000:8000 symptomcheck-backend` (behind nginx)
+- Tests: `PYTHONPATH=. python -m pytest tests backend/tests -v`
+- Eval: `PYTHONPATH=. python eval/run_eval.py` (needs `GROQ_API_KEY`)
+- Web: `cd web && BACKEND_URL=http://127.0.0.1:8000 npm run build` (serves `dist/`)
+- Mobile: `cd mobile && npm install && npx expo start`
+- Streamlit: `streamlit run frontend/app.py`
+
+## Conventions
+- `/chat` response contract `{message, complete, ddx_result, explanation}` is shared by web + mobile; change all clients together
+- Don't edit arm prompts casually — they define the benchmark; patient-friendly rewriting happens separately in `explain_in_plain_language`
+- Backend env: `GROQ_API_KEY`, `ALLOWED_ORIGINS` (CORS, comma-separated), `MAX_MESSAGE_CHARS`, `MAX_MESSAGES`, `MAX_PATIENT_TURNS` (forces final DDx)
+- `LLMClient.generate` raises `LLMError` on provider failure; `/chat` maps it to HTTP 502
+- Secrets only via env (`.env` locally, see `.env.example`); never commit keys
+- Always keep the "educational demo, not medical advice" disclaimers

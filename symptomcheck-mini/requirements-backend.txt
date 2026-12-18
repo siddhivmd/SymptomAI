@@ -1,0 +1,7 @@
+# Runtime dependencies for the FastAPI backend only (used by the Dockerfile and Render).
+fastapi>=0.104.0
+uvicorn>=0.24.0
+pydantic>=2.5.0
+groq>=0.9.0
+slowapi>=0.1.9
+python-dotenv>=1.0.0

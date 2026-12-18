@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from typing import List, Dict, Any, Optional, Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -19,7 +19,7 @@ from models import (
     Conversation, AgentResponse, PromptArm, ChatMessage, Message,
     ClinicalCase, EvalSummary, DDxResult, DDxItem, PlainExplanation
 )
-from llm_client import LLMClient, SCAFFOLD_MODEL
+from llm_client import LLMClient, LLMError, SCAFFOLD_MODEL
 from agents import BaseAgent, StructuredAgent, DynamicAgent
 from agents.base_prompt import SYSTEM_PROMPT as BASE_PROMPT
 from agents.structured_prompt import SYSTEM_PROMPT as STRUCTURED_PROMPT
@@ -38,13 +38,23 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+# Comma-separated list of allowed frontend origins, e.g. "https://myapp.vercel.app".
+# Defaults to "*" for local development; set it in production.
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,  # clients send no cookies; auth (if added) goes in the Authorization header
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
 )
+
+# Request limits keep a single client from running up LLM costs.
+MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "2000"))
+MAX_MESSAGES = int(os.getenv("MAX_MESSAGES", "20"))
+# After this many patient turns the model is told to stop asking and give its final differential.
+MAX_PATIENT_TURNS = int(os.getenv("MAX_PATIENT_TURNS", "6"))
 
 # Initialize LLM Client and Agents
 llm_client = LLMClient()
@@ -70,9 +80,22 @@ class ChatRequest(BaseModel):
     patient_age: Optional[int] = 42
     patient_gender: Optional[str] = "Female"
 
+class ChatTurn(BaseModel):
+    role: Literal["patient", "assistant"]
+    # Assistant turns can be a full DDx JSON, so allow them more room than patient text.
+    content: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS * 4)
+
 class ChatInputPayload(BaseModel):
     arm: Literal["base", "structured", "dynamic"] = "base"
-    messages: List[Message]
+    messages: List[ChatTurn] = Field(min_length=1, max_length=MAX_MESSAGES)
+
+FINALIZE_INSTRUCTION = f"""
+
+INTERVIEW LIMIT REACHED:
+Do not ask any more questions. Reply now with only the final 5-item ranked differential diagnosis as JSON in exactly this shape:
+{{"history_summary": "<concise summary of the history>",
+ "differential": [{{"diagnosis": "<condition>", "rationale": "<one short sentence>"}}],
+ "disclaimer": "This is an educational demo, not a medical device. It does not provide medical advice. Consult a licensed clinician for any health concern."}}"""
 
 class ChatOutputPayload(BaseModel):
     message: str
@@ -119,12 +142,16 @@ async def explain_in_plain_language(ddx: DDxResult) -> Optional[PlainExplanation
         "history_summary": ddx.history_summary,
         "differential": [{"diagnosis": d.diagnosis, "rationale": d.rationale} for d in ddx.differential],
     })
-    text = await llm_client.generate(
-        system_prompt=PLAIN_LANGUAGE_PROMPT,
-        messages=[{"role": "user", "content": clinical}],
-        model=SCAFFOLD_MODEL,
-        max_tokens=700,
-    )
+    try:
+        text = await llm_client.generate(
+            system_prompt=PLAIN_LANGUAGE_PROMPT,
+            messages=[{"role": "user", "content": clinical}],
+            model=SCAFFOLD_MODEL,
+            max_tokens=700,
+        )
+    except LLMError:
+        logger.warning("Plain-language explanation failed; returning clinical DDx only.")
+        return None
     data = parse_json_object(text)
     if not data:
         logger.warning("Plain-language explanation could not be parsed; returning clinical DDx only.")
@@ -150,16 +177,28 @@ def health_check():
 @limiter.limit("10/minute")
 async def chat_endpoint(request: Request, payload: ChatInputPayload):
     """
-    POST /chat: Selects prompt by arm, calls GeminiClient.generate(),
+    POST /chat: Selects prompt by arm, calls LLMClient.generate(),
     returns assistant message and 'complete' flag if valid DDx JSON is returned.
     """
+    if payload.messages[-1].role != "patient":
+        raise HTTPException(status_code=422, detail="The last message must come from the patient.")
+    if any(m.role == "patient" and len(m.content) > MAX_MESSAGE_CHARS for m in payload.messages):
+        raise HTTPException(status_code=422, detail=f"Messages are limited to {MAX_MESSAGE_CHARS} characters.")
+
     system_prompt = SYSTEM_PROMPTS.get(payload.arm, BASE_PROMPT)
+    patient_turns = sum(m.role == "patient" for m in payload.messages)
+    if patient_turns >= MAX_PATIENT_TURNS:
+        system_prompt += FINALIZE_INSTRUCTION
     messages_dicts = [m.model_dump() for m in payload.messages]
 
-    response_text = await llm_client.generate(
-        system_prompt=system_prompt,
-        messages=messages_dicts
-    )
+    try:
+        response_text = await llm_client.generate(
+            system_prompt=system_prompt,
+            messages=messages_dicts
+        )
+    except LLMError:
+        # Details are logged by LLMClient; don't leak provider errors to the browser.
+        raise HTTPException(status_code=502, detail="The AI service is temporarily unavailable. Please try again shortly.")
 
     complete = False
     ddx_res = None
