@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SymptomCheck-Mini</title>
-  <meta name="description" content="Educational AI symptom checker demo comparing base, structured, and dynamic prompting strategies.">
+  <title>SymptomCheck-Mini · AI symptom checker</title>
+  <meta name="description" content="Describe your symptoms, answer a few follow-up questions, and get a plain-language explanation of what might be going on. Educational AI demo, not medical advice.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🩺</text></svg>">
   <link rel="stylesheet" href="styles.css">
   <script src="config.js"></script>
@@ -16,65 +16,92 @@
       <span class="brand-mark" aria-hidden="true">🩺</span>
       <div>
         <h1>SymptomCheck-Mini</h1>
-        <p class="tagline">AI clinical symptom checker &amp; prompting strategy benchmark</p>
+        <p class="tagline">Describe your symptoms, get a plain-language explanation</p>
       </div>
     </div>
-    <div id="status" class="status status-pending" role="status" aria-live="polite">
-      <span class="dot" aria-hidden="true"></span><span id="status-text">Connecting…</span>
+    <div class="topbar-actions">
+      <div id="status" class="status status-pending" role="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span><span id="status-text">Connecting…</span>
+      </div>
+      <a class="gh-link" href="https://github.com/siddhivmd/SymptomAI" target="_blank" rel="noopener" aria-label="Source code on GitHub">
+        <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
     </div>
   </header>
 
   <div class="disclaimer-banner" role="note">
-    <strong>Educational demo, not a medical device.</strong>
-    It does not provide medical advice, diagnosis, or treatment. Always consult a licensed clinician for medical concerns.
+    <strong>Not medical advice.</strong>
+    This is an educational AI demo. It can be wrong. For anything worrying, talk to a doctor; in an emergency, call your local emergency number.
   </div>
 
   <nav class="tabs" role="tablist">
-    <button class="tab active" role="tab" aria-selected="true" aria-controls="panel-chat" id="tab-chat">Consultation</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="panel-results" id="tab-results">Evaluation results</button>
+    <button class="tab active" role="tab" aria-selected="true" aria-controls="panel-chat" id="tab-chat">Symptom checker</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="panel-results" id="tab-results">Benchmark results</button>
   </nav>
 
   <main>
     <section id="panel-chat" class="panel layout" role="tabpanel" aria-labelledby="tab-chat">
-      <aside class="sidebar card">
-        <label for="arm-select" class="label">Prompting arm</label>
-        <select id="arm-select">
-          <option value="random">Random (trial-style)</option>
-          <option value="base">Base</option>
-          <option value="structured">Structured</option>
-          <option value="dynamic">Dynamic</option>
-        </select>
-        <p class="active-arm">Active arm: <code id="active-arm">—</code> <span id="arm-note" class="muted"></span></p>
-        <p class="muted small" id="arm-desc"></p>
-        <button id="reset-btn" class="btn btn-secondary" type="button">Reset consultation</button>
-      </aside>
-
       <div class="chat card">
+        <div id="emergency" class="emergency" role="alert" hidden></div>
         <div id="messages" class="messages" aria-live="polite">
-          <div class="empty" id="empty-state">
-            <p class="empty-title">Describe what you're experiencing</p>
-            <p class="muted">For example: “I have a burning chest pain after eating spicy food.”</p>
+          <div class="welcome" id="empty-state">
+            <p class="welcome-title">What's bothering you today?</p>
+            <p class="muted">Describe your symptoms in your own words. You'll get a few follow-up questions, then a plain-language explanation of what might be going on and what to do next.</p>
+            <p class="label">Try an example</p>
+            <div class="examples" id="examples">
+              <button type="button" class="chip">I get a burning pain in my chest after eating spicy food</button>
+              <button type="button" class="chip">I have a throbbing headache and flashing lights before it starts</button>
+              <button type="button" class="chip">I twisted my ankle playing football and it's swollen</button>
+              <button type="button" class="chip">It burns when I pee and I need to go all the time</button>
+            </div>
           </div>
         </div>
         <div id="error" class="error" role="alert" hidden></div>
         <form id="composer" class="composer" autocomplete="off">
-          <textarea id="input" rows="1" placeholder="Describe your symptoms…" aria-label="Your message" required></textarea>
+          <textarea id="input" rows="1" placeholder="Describe your symptoms…" aria-label="Your message" maxlength="2000" required></textarea>
           <button id="send-btn" class="btn btn-primary" type="submit">Send</button>
         </form>
       </div>
+
+      <aside class="sidebar">
+        <button id="reset-btn" class="btn btn-secondary" type="button">↺ New consultation</button>
+
+        <div class="card side-card">
+          <h2>How it works</h2>
+          <ol class="steps">
+            <li>Describe what you're feeling.</li>
+            <li>Answer a few follow-up questions.</li>
+            <li>Get a ranked list of possible causes, explained in plain words, with advice on what to do next.</li>
+          </ol>
+        </div>
+
+        <details class="card side-card research">
+          <summary>Research mode</summary>
+          <p class="muted small">This app is also a benchmark comparing three questioning strategies. Each consultation uses one at random, like a trial.</p>
+          <label for="arm-select" class="label">Questioning strategy</label>
+          <select id="arm-select">
+            <option value="random">Random (trial-style)</option>
+            <option value="base">Base: no follow-up protocol</option>
+            <option value="structured">Structured: fixed question list</option>
+            <option value="dynamic">Dynamic: adaptive questions</option>
+          </select>
+          <p class="active-arm small">Active: <code id="active-arm">—</code> <span id="arm-note" class="muted"></span></p>
+          <p class="muted small" id="arm-desc"></p>
+        </details>
+      </aside>
     </section>
 
     <section id="panel-results" class="panel" role="tabpanel" aria-labelledby="tab-results" hidden>
       <div class="card">
-        <h2>Benchmark summary by arm</h2>
-        <p class="muted small">Top-k accuracy is whether the ground-truth diagnosis appears within the first k items of the model's differential.</p>
+        <h2>Benchmark summary by strategy</h2>
+        <p class="muted small">Each strategy is run on 18 synthetic patient cases. Top-k accuracy is whether the correct diagnosis appears within the first k items of the model's list.</p>
         <div id="summary" class="summary"><p class="muted">Loading results…</p></div>
       </div>
       <div class="results-grid">
         <div class="card">
           <h2>Accuracy chart</h2>
-          <img id="chart" src="results/accuracy_by_arm.png" alt="Bar chart of top-1 and top-5 accuracy by prompting arm, with error bars" loading="lazy">
-          <p id="chart-missing" class="muted" hidden>Chart not available. Run <code>python eval/run_eval.py</code> to generate it.</p>
+          <img id="chart" src="results/accuracy_by_arm.png" alt="Bar chart of top-5 accuracy by questioning strategy, with 95% confidence intervals" loading="lazy">
+          <p id="chart-missing" class="muted" hidden>The chart will appear here once the benchmark has run.</p>
         </div>
         <div class="card">
           <h2>Per-case results</h2>
@@ -84,6 +111,9 @@
     </section>
   </main>
 
-  <footer class="footer muted small">Educational demo only · Not medical advice</footer>
+  <footer class="footer muted small">
+    Educational project · Not medical advice ·
+    <a href="https://github.com/siddhivmd/SymptomAI" target="_blank" rel="noopener">Source on GitHub</a>
+  </footer>
 </body>
 </html>

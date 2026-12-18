@@ -6,6 +6,7 @@ Educational AI symptom checker + benchmark comparing 3 prompting "arms" (base, s
 - `backend/` — FastAPI API (Python 3.10+)
   - `main.py` — endpoints: `GET /health`, `POST /chat` (main, stateless: client sends full history), `GET /api/results`, `GET /api/cases`; legacy `POST /api/chat` + in-memory `sessions`
   - `llm_client.py` — Groq wrapper; mock mode when `GROQ_API_KEY` missing. Models via `GROQ_AGENT_MODEL` (default `openai/gpt-oss-120b`) / `GROQ_SCAFFOLD_MODEL` (`openai/gpt-oss-20b`)
+  - `safety.py` — deterministic red-flag (emergency) detection on patient text; returned as `red_flags` by `/chat`
   - `models.py` — Pydantic schemas (`DDxResult`, `PlainExplanation`, ...)
   - `agents/*_prompt.py` — system prompt per arm (`SYSTEM_PROMPT`) + legacy agent classes
 - `web/` — static vanilla JS frontend (Vercel/Netlify). `build.mjs` writes `dist/config.js` from `BACKEND_URL` env and copies eval results
@@ -19,14 +20,15 @@ Educational AI symptom checker + benchmark comparing 3 prompting "arms" (base, s
 - Install: `pip install -r requirements.txt` (dev: everything) / `requirements-backend.txt` (API runtime only)
 - Backend: `uvicorn backend.main:app --reload --port 8000`
 - Docker: `docker build -t symptomcheck-backend .` then `docker run -d --env-file .env -p 127.0.0.1:8000:8000 symptomcheck-backend` (behind nginx)
-- Tests: `PYTHONPATH=. python -m pytest tests backend/tests -v`
+- Tests: `PYTHONPATH=. python -m pytest tests backend/tests -v` (root `conftest.py` sets `RATE_LIMIT_ENABLED=false`)
 - Eval: `PYTHONPATH=. python eval/run_eval.py` (needs `GROQ_API_KEY`)
+- Web UI: assistant text is rendered with the safe mini-markdown renderer in `app.js` (DOM nodes only, never innerHTML); research controls (arm select) live in the collapsed "Research mode" panel
 - Web: `cd web && BACKEND_URL=http://127.0.0.1:8000 npm run build` (serves `dist/`)
 - Mobile: `cd mobile && npm install && npx expo start`
 - Streamlit: `streamlit run frontend/app.py`
 
 ## Conventions
-- `/chat` response contract `{message, complete, ddx_result, explanation}` is shared by web + mobile; change all clients together
+- `/chat` response contract `{message, complete, ddx_result, explanation, red_flags}` is shared by web + mobile; change all clients together
 - Don't edit arm prompts casually — they define the benchmark; patient-friendly rewriting happens separately in `explain_in_plain_language`
 - Backend env: `GROQ_API_KEY`, `ALLOWED_ORIGINS` (CORS, comma-separated), `MAX_MESSAGE_CHARS`, `MAX_MESSAGES`, `MAX_PATIENT_TURNS` (forces final DDx)
 - `LLMClient.generate` raises `LLMError` on provider failure; `/chat` maps it to HTTP 502

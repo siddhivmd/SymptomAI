@@ -7,6 +7,8 @@
     structured: "Fixed history-of-present-illness sequence over 4–5 turns (location, onset, severity, quality…).",
     dynamic: "Adaptive questioning: 3–4 targeted follow-ups chosen to separate competing diagnoses.",
   };
+  // The arm prompts make the model repeat this in every reply; the page already shows it once.
+  const VERBATIM_DISCLAIMER = "This is an educational demo, not a medical device. It does not provide medical advice. Consult a licensed clinician for any health concern.";
   const CHAT_TIMEOUT_MS = 90000;   // free-tier backends can take ~60s to wake up
   const HEALTH_TIMEOUT_MS = 70000;
   const HEALTH_RETRY_MS = 5000;
@@ -32,6 +34,7 @@
     messages: [],      // { role: "patient" | "assistant", content }
     ddx: null,
     explanation: null,  // plain-language rewrite of ddx, when the backend provides one
+    redFlags: [],       // emergency warning signs detected by the backend
     busy: false,
   };
 
@@ -41,7 +44,7 @@
     status: $("status"), statusText: $("status-text"),
     armSelect: $("arm-select"), activeArm: $("active-arm"), armNote: $("arm-note"), armDesc: $("arm-desc"),
     reset: $("reset-btn"), messages: $("messages"), empty: $("empty-state"),
-    error: $("error"), composer: $("composer"), input: $("input"), send: $("send-btn"),
+    error: $("error"), emergency: $("emergency"), examples: $("examples"), composer: $("composer"), input: $("input"), send: $("send-btn"),
     tabChat: $("tab-chat"), tabResults: $("tab-results"),
     panelChat: $("panel-chat"), panelResults: $("panel-results"),
     summary: $("summary"), casesTable: $("cases-table"),
@@ -67,6 +70,86 @@
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // --- Assistant text ------------------------------------------------------
+  function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  const DISCLAIMER_RE = new RegExp(
+    `(\\*\\*|__|\\*|_)?\\s*(disclaimer:?\\s*(\\*\\*|__|\\*|_)?\\s*)?["“]?${escapeRegExp(VERBATIM_DISCLAIMER)}["”]?\\s*(\\*\\*|__|\\*|_)?`, "gi");
+
+  function stripDisclaimer(text) {
+    return text.replace(DISCLAIMER_RE, "").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  // Minimal, safe markdown: paragraphs, bullet/numbered lists, headings, **bold**, *italic*, `code`.
+  // Builds DOM nodes with textContent only, so model output can never inject HTML.
+  function appendInline(parent, text) {
+    const re = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|`[^`]+`)/g;
+    let last = 0;
+    for (const m of text.matchAll(re)) {
+      if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
+      const tok = m[0];
+      if (tok.startsWith("**") || tok.startsWith("__")) parent.append(make("strong", null, tok.slice(2, -2)));
+      else if (tok.startsWith("`")) parent.append(make("code", null, tok.slice(1, -1)));
+      else parent.append(make("em", null, tok.slice(1, -1)));
+      last = m.index + tok.length;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  function renderMarkdown(text) {
+    const frag = document.createDocumentFragment();
+    let list = null;
+    let para = null;
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      const bullet = line.match(/^[-*•]\s+(.*)$/);
+      const numbered = line.match(/^\d+[.)]\s+(.*)$/);
+      const heading = line.match(/^#{1,6}\s+(.*)$/);
+      if (!line) { list = null; para = null; continue; }
+      if (bullet || numbered) {
+        const tag = bullet ? "ul" : "ol";
+        if (!list || list.tagName.toLowerCase() !== tag) { list = make(tag); frag.append(list); }
+        const li = make("li");
+        appendInline(li, (bullet || numbered)[1]);
+        list.append(li);
+        para = null;
+        continue;
+      }
+      list = null;
+      if (heading) {
+        const h = make("p", "md-heading");
+        appendInline(h, heading[1].replace(/^\*\*|\*\*$/g, ""));
+        frag.append(h);
+        para = null;
+        continue;
+      }
+      if (para) para.append(make("br"));
+      else { para = make("p"); frag.append(para); }
+      appendInline(para, line);
+    }
+    return frag;
+  }
+
+  // --- Emergency banner ----------------------------------------------------
+  function renderEmergency() {
+    const flags = state.redFlags;
+    el.emergency.hidden = !flags.length;
+    if (!flags.length) { el.emergency.replaceChildren(); return; }
+    const selfHarm = flags.some((f) => f.id === "self_harm");
+    const title = make("strong", null, selfHarm
+      ? "You don't have to go through this alone."
+      : "Some of what you described can be a sign of an emergency.");
+    const body = make("p", null, selfHarm
+      ? "Please reach out now: call your local emergency number, or a suicide and crisis line (for example 14416 Tele-MANAS in India, 988 in the US, 116 123 Samaritans in the UK). If you're in immediate danger, call emergency services."
+      : "Don't wait for this chat to finish. Call your local emergency number (112 in India and Europe, 911 in the US) or go to the nearest emergency department now.");
+    const list = make("ul");
+    flags.forEach((f) => list.append(make("li", null, f.label)));
+    const content = make("div");
+    content.append(title, body, list);
+    el.emergency.replaceChildren(make("span", "emergency-icon", "⚠"), content);
   }
 
   // --- Backend status ------------------------------------------------------
@@ -129,10 +212,13 @@
     state.messages.forEach((m, i) => {
       const isFinal = state.ddx && i === state.messages.length - 1 && m.role === "assistant";
       const wrap = make("div", `msg msg-${m.role === "patient" ? "patient" : "assistant"}`);
-      const text = isFinal ? "Thanks — I have enough information. Here is what might be going on." : m.content;
-      wrap.append(make("div", "bubble", text));
-      if (m.role !== "patient") {
-        wrap.append(make("div", "msg-meta", "Educational demo only — not medical advice."));
+      if (m.role === "patient") {
+        wrap.append(make("div", "bubble", m.content));
+      } else {
+        const text = isFinal ? "Thanks, I have enough information. Here is what might be going on." : stripDisclaimer(m.content);
+        const bubble = make("div", "bubble md");
+        bubble.append(renderMarkdown(text || "…"));
+        wrap.append(bubble);
       }
       el.messages.append(wrap);
     });
@@ -251,6 +337,8 @@
       const data = await res.json();
       markOnline();
       state.messages.push({ role: "assistant", content: data.message || "" });
+      state.redFlags = Array.isArray(data.red_flags) ? data.red_flags : [];
+      renderEmergency();
       if (data.complete && data.ddx_result) {
         state.ddx = data.ddx_result;
         state.explanation = data.explanation || null;
@@ -277,6 +365,8 @@
     state.messages = [];
     state.ddx = null;
     state.explanation = null;
+    state.redFlags = [];
+    renderEmergency();
     state.arm = state.armChoice === "random" ? randomArm() : state.armChoice;
     clearError();
     el.input.value = "";
@@ -318,7 +408,7 @@
       if (!res.ok) throw new Error();
       rows = parseCsv(await res.text());
     } catch {
-      el.summary.replaceChildren(make("p", "muted", "No results found. Run python eval/run_eval.py and redeploy."));
+      el.summary.replaceChildren(make("p", "muted", "Benchmark results are being regenerated. Check back soon."));
       return;
     }
 
@@ -417,6 +507,11 @@
   });
 
   el.reset.addEventListener("click", resetConsultation);
+  el.examples.addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip || state.busy || state.ddx) return;
+    sendMessage(chip.textContent.trim());
+  });
   el.tabChat.addEventListener("click", () => selectTab("chat"));
   el.tabResults.addEventListener("click", () => selectTab("results"));
   el.chart.addEventListener("error", () => {

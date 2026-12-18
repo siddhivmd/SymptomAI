@@ -20,6 +20,7 @@ from models import (
     ClinicalCase, EvalSummary, DDxResult, DDxItem, PlainExplanation
 )
 from llm_client import LLMClient, LLMError, SCAFFOLD_MODEL
+from safety import RedFlag, detect_red_flags
 from agents import BaseAgent, StructuredAgent, DynamicAgent
 from agents.base_prompt import SYSTEM_PROMPT as BASE_PROMPT
 from agents.structured_prompt import SYSTEM_PROMPT as STRUCTURED_PROMPT
@@ -28,7 +29,8 @@ from agents.dynamic_prompt import SYSTEM_PROMPT as DYNAMIC_PROMPT
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("symptomcheck_api")
 
-limiter = Limiter(key_func=get_remote_address)
+# RATE_LIMIT_ENABLED=false turns limiting off (used by the test suite, which sends many requests from one IP).
+limiter = Limiter(key_func=get_remote_address, enabled=os.getenv("RATE_LIMIT_ENABLED", "true").lower() != "false")
 
 app = FastAPI(
     title="SymptomCheck-Mini API",
@@ -102,6 +104,8 @@ class ChatOutputPayload(BaseModel):
     complete: bool
     ddx_result: Optional[DDxResult] = None
     explanation: Optional[PlainExplanation] = None
+    # Emergency warning signs found in the patient's messages (deterministic, independent of the LLM).
+    red_flags: List[RedFlag] = Field(default_factory=list)
 
 PLAIN_LANGUAGE_PROMPT = """You rewrite a clinical differential diagnosis so a patient with no medical training can understand it.
 
@@ -185,6 +189,10 @@ async def chat_endpoint(request: Request, payload: ChatInputPayload):
     if any(m.role == "patient" and len(m.content) > MAX_MESSAGE_CHARS for m in payload.messages):
         raise HTTPException(status_code=422, detail=f"Messages are limited to {MAX_MESSAGE_CHARS} characters.")
 
+    red_flags = detect_red_flags([m.content for m in payload.messages if m.role == "patient"])
+    if red_flags:
+        logger.info(f"Red flags detected: {[f.id for f in red_flags]}")
+
     system_prompt = SYSTEM_PROMPTS.get(payload.arm, BASE_PROMPT)
     patient_turns = sum(m.role == "patient" for m in payload.messages)
     if patient_turns >= MAX_PATIENT_TURNS:
@@ -219,7 +227,8 @@ async def chat_endpoint(request: Request, payload: ChatInputPayload):
         message=response_text,
         complete=complete,
         ddx_result=ddx_res,
-        explanation=explanation
+        explanation=explanation,
+        red_flags=red_flags,
     )
 
 @app.post("/api/chat", response_model=AgentResponse)
