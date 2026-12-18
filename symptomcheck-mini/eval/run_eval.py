@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from backend.models import Message, DDxResult, DDxItem, PromptArm, AgentResponse
-from backend.llm_client import LLMClient
+from backend.llm_client import LLMClient, AGENT_MODEL, SCAFFOLD_MODEL
 from backend.agents.base_prompt import SYSTEM_PROMPT as BASE_PROMPT
 from backend.agents.structured_prompt import SYSTEM_PROMPT as STRUCTURED_PROMPT
 from backend.agents.dynamic_prompt import SYSTEM_PROMPT as DYNAMIC_PROMPT
@@ -31,16 +31,29 @@ SYSTEM_PROMPTS = {
     "dynamic": DYNAMIC_PROMPT
 }
 
-RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
-CSV_FILE = os.path.join(RESULTS_DIR, "results.csv")
-COMPLETED_RUNS_FILE = os.path.join(RESULTS_DIR, "completed_runs.json")
-PNG_FILE = os.path.join(RESULTS_DIR, "accuracy_by_arm.png")
+README_FILE = os.path.join(os.path.dirname(__file__), "..", "README.md")
+README_START = "<!-- RESULTS:START -->"
+README_END = "<!-- RESULTS:END -->"
+
+RESULTS_DIR = CSV_FILE = COMPLETED_RUNS_FILE = PNG_FILE = ""
+
+def set_results_dir(mock: bool):
+    """Real runs write to eval/results/ (committed); mock runs to eval/results/mock/ (git-ignored),
+    so placeholder answers can never end up in the published benchmark."""
+    global RESULTS_DIR, CSV_FILE, COMPLETED_RUNS_FILE, PNG_FILE
+    RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results", "mock" if mock else "")
+    RESULTS_DIR = os.path.normpath(RESULTS_DIR)
+    CSV_FILE = os.path.join(RESULTS_DIR, "results.csv")
+    COMPLETED_RUNS_FILE = os.path.join(RESULTS_DIR, "completed_runs.json")
+    PNG_FILE = os.path.join(RESULTS_DIR, "accuracy_by_arm.png")
+
+set_results_dir(mock=False)
 
 def calculate_token_budget(num_cases: int, target_arm: str) -> Dict[str, Any]:
     """
     Estimates total Groq API token consumption upfront based on optimized arm token footprints:
-    - Primary agent under test stays on llama-3.3-70b-versatile capped at max_tokens=450.
-    - Scaffolding calls (patient role-play, auto-rater judge, post-hoc extraction) use llama-3.1-8b-instant capped at max_tokens=200-400.
+    - Primary agent under test uses AGENT_MODEL capped at max_tokens=450.
+    - Scaffolding calls (patient role-play, auto-rater judge, post-hoc extraction) use SCAFFOLD_MODEL capped at max_tokens=200-400.
     
     Per-case estimates:
     - Base arm: 1 conv turn 70b + 1 extraction turn 8b + auto-rater (~1,300 tokens / case)
@@ -81,8 +94,8 @@ def print_token_budget_summary(budget: Dict[str, Any]):
     print(f" * Total LLM runs    : {budget['total_runs']}")
     print(f" * Estimated Tokens  : ~{budget['total_tokens']:,} tokens")
     print(f" * Daily Limit (TPD) : {budget['tpd_limit']:,} tokens")
-    print(f" * Scaffolding Model : llama-3.1-8b-instant (Patient & Auto-Rater)")
-    print(f" * Agent Model       : llama-3.3-70b-versatile (max_tokens=450)")
+    print(f" * Scaffolding Model : {SCAFFOLD_MODEL} (Patient & Auto-Rater)")
+    print(f" * Agent Model       : {AGENT_MODEL} (max_tokens=450)")
     print("-" * 70)
     print("Per-Case Token Footprint Estimates:")
     print("   - Base arm       : ~1,300 tokens / case")
@@ -113,25 +126,25 @@ def load_completed_runs() -> Dict[str, Dict[str, Any]]:
             logger.warning(f"Could not load completed_runs.json ({e}). Starting fresh.")
     return {}
 
-def save_completed_run(record: Dict[str, Any]):
-    """Appends record to results.csv and updates completed_runs.json immediately."""
+def save_completed_run(record: Dict[str, Any], model: str):
+    """Checkpoints a run in completed_runs.json and rebuilds results.csv from it.
+
+    The CSV is rewritten (not appended) and holds only runs of `model`, so re-runs never
+    duplicate rows and results from different models are never mixed.
+    """
     os.makedirs(RESULTS_DIR, exist_ok=True)
     key = f"{record['case_id']}:{record['arm']}"
-    
+
     completed = load_completed_runs()
-    completed[key] = record
+    completed[key] = {**record, "model": model}
     with open(COMPLETED_RUNS_FILE, "w", encoding="utf-8") as f:
         json.dump(completed, f, indent=2)
 
-    clean_record = {
-        "case_id": record["case_id"],
-        "arm": record["arm"],
-        "position": record["position"],
-        "turn_count": record["turn_count"]
-    }
-    df_row = pd.DataFrame([clean_record])
-    file_exists = os.path.exists(CSV_FILE)
-    df_row.to_csv(CSV_FILE, mode="a", index=False, header=not file_exists)
+    rows = [
+        {"case_id": r["case_id"], "arm": r["arm"], "position": r["position"], "turn_count": r["turn_count"], "model": r["model"]}
+        for r in completed.values() if r.get("model") == model
+    ]
+    pd.DataFrame(rows, columns=["case_id", "arm", "position", "turn_count", "model"]).to_csv(CSV_FILE, index=False)
 
 async def simulate_patient_response(llm_client: LLMClient, full_case_notes: str, doctor_question: str) -> str:
     """Simulates a medical patient replying concisely based on full case notes using llama-3.1-8b-instant."""
@@ -148,7 +161,7 @@ async def simulate_patient_response(llm_client: LLMClient, full_case_notes: str,
     response = await llm_client.generate(
         system_prompt=patient_system_prompt,
         messages=[{"role": "user", "content": prompt}],
-        model="llama-3.1-8b-instant",
+        model=SCAFFOLD_MODEL,
         max_tokens=250
     )
     return response
@@ -214,7 +227,7 @@ async def extract_post_hoc_ddx(llm_client: LLMClient, conversation_messages: Lis
     raw_res = await llm_client.generate(
         system_prompt="You are a clinical diagnostic extraction assistant.",
         messages=[{"role": "user", "content": extraction_prompt}],
-        model="llama-3.1-8b-instant",
+        model=SCAFFOLD_MODEL,
         max_tokens=400
     )
     
@@ -289,6 +302,9 @@ async def run_single_conversation(llm_client: LLMClient, arm: str, case: Dict[st
             turn_count += 1
             await asyncio.sleep(1.5)
 
+        # The loop leaves turn_count one past the last agent turn when no DDx was produced.
+        turn_count = min(turn_count, max_turns)
+
         # Post-Hoc Extraction for Base Arm if no DDx JSON was produced
         if arm == "base" and not final_differential and not llm_client.use_mock:
             logger.info(f"Executing post-hoc DDx extraction for base arm ({case_id})...")
@@ -310,10 +326,12 @@ async def run_single_conversation(llm_client: LLMClient, arm: str, case: Dict[st
 
     # Rate diagnosis position using auto-rater
     try:
-        position = rate_diagnosis_position(llm_client, ground_truth_dx, final_differential)
+        position = rate_diagnosis_position(llm_client, ground_truth_dx, final_differential, model=SCAFFOLD_MODEL)
     except Exception as e:
         logger.error(f"Error auto-rating diagnosis for case {case_id} [{arm}]: {e}")
-        position = -1
+        position = None
+    if position is None:
+        status = "error"  # judging failed: don't record a miss, retry on the next run
 
     return {
         "case_id": case_id,
@@ -323,7 +341,26 @@ async def run_single_conversation(llm_client: LLMClient, arm: str, case: Dict[st
         "status": status
     }
 
-def analyze_and_plot_results(csv_path: str, output_png_path: str):
+def write_readme_table(table_lines: List[str]):
+    """Replaces the benchmark table between the RESULTS markers in README.md so it can't drift from results.csv."""
+    if not os.path.exists(README_FILE):
+        return
+    with open(README_FILE, "r", encoding="utf-8") as f:
+        text = f.read()
+    start, end = text.find(README_START), text.find(README_END)
+    if start == -1 or end < start:
+        logger.warning("README results markers not found; README table not updated.")
+        return
+    block = (
+        f"{README_START}\n"
+        f"_Auto-generated by `eval/run_eval.py` from `eval/results/results.csv`. Agent model: `{AGENT_MODEL}`; "
+        f"patient simulator and judge: `{SCAFFOLD_MODEL}`._\n\n" + "\n".join(table_lines) + "\n"
+    )
+    with open(README_FILE, "w", encoding="utf-8") as f:
+        f.write(text[:start] + block + text[end:])
+    logger.info("README benchmark table updated.")
+
+def analyze_and_plot_results(csv_path: str, output_png_path: str, update_readme: bool = False):
     """Computes Top-1 and Top-5 accuracy, Chi-squared significance, and saves bar chart."""
     if not os.path.exists(csv_path):
         logger.warning(f"CSV results file {csv_path} does not exist yet.")
@@ -359,7 +396,8 @@ def analyze_and_plot_results(csv_path: str, output_png_path: str):
         avg_turns = arm_df["turn_count"].mean()
 
         p = top5_hits / total if total > 0 else 0
-        stderr = np.sqrt(p * (1 - p) / total) * 100.0 if total > 0 else 0.0
+        # Half-width of a normal-approximation 95% confidence interval.
+        stderr = 1.96 * np.sqrt(p * (1 - p) / total) * 100.0 if total > 0 else 0.0
 
         if arm == "base":
             p_val_str = "N/A (control)"
@@ -387,12 +425,17 @@ def analyze_and_plot_results(csv_path: str, output_png_path: str):
             "stderr": stderr
         })
 
+    table_lines = [
+        "| Arm | Total Cases | Top-1 Accuracy | Top-5 Accuracy | Avg Turns | p-value vs Base |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+    ] + [
+        f"| **{row['Arm']}** | {row['Total Cases']} | {row['Top-1 Accuracy']} | {row['Top-5 Accuracy']} | {row['Avg Turns']} | {row['p-value vs Base']} |"
+        for row in summary_data
+    ]
     print("\n### SymptomCheck-Mini Statistical Evaluation Summary\n")
-    print("| Arm | Total Cases | Top-1 Accuracy | Top-5 Accuracy | Avg Turns | p-value vs Base |")
-    print("| :--- | :---: | :---: | :---: | :---: | :---: |")
-    for row in summary_data:
-        print(f"| **{row['Arm']}** | {row['Total Cases']} | {row['Top-1 Accuracy']} | {row['Top-5 Accuracy']} | {row['Avg Turns']} | {row['p-value vs Base']} |")
-    print("\n")
+    print("\n".join(table_lines) + "\n")
+    if update_readme:
+        write_readme_table(table_lines)
 
     if summary_data:
         fig, ax = plt.subplots(figsize=(8, 5), dpi=300)
@@ -436,6 +479,11 @@ async def main_async(args):
     if args.mock:
         llm_client.use_mock = True
         logger.info("Operating explicitly in Mock LLM mode.")
+    mock = llm_client.use_mock
+    set_results_dir(mock=mock)
+    model = "mock" if mock else AGENT_MODEL
+    if mock:
+        logger.warning(f"Mock mode: results go to {RESULTS_DIR} and are not published.")
 
     target_arm = args.arm.lower()
     arms_to_run = ["base", "structured", "dynamic"] if target_arm == "all" else [target_arm]
@@ -452,22 +500,25 @@ async def main_async(args):
         
         for arm in arms_to_run:
             key = f"{case_id}:{arm}"
-            if key in completed_runs and not args.force:
+            if key in completed_runs and completed_runs[key].get("model") == model and not args.force:
                 logger.info(f"Skipping already-completed run: {key}")
                 continue
 
             logger.info(f"Evaluating Case {case_id} [{arm}]...")
             res = await run_single_conversation(llm_client, arm, case)
             
-            # Checkpoint: Save immediately
-            if res.get("status") != "rate_limited":
-                save_completed_run(res)
+            # Checkpoint: Save immediately. Failed runs are not saved, so they are retried
+            # next time instead of being counted as wrong answers.
+            if res.get("status") == "completed":
+                save_completed_run(res, model)
                 logger.info(f"Saved checkpoint for {key}: position={res['position']}, turns={res['turn_count']}")
-            else:
+            elif res.get("status") == "rate_limited":
                 logger.warning(f"Rate limited on {key}. Backing off 15 seconds before continuing.")
                 await asyncio.sleep(15.0)
+            else:
+                logger.warning(f"Run {key} failed; not recorded. It will be retried on the next run.")
 
-    analyze_and_plot_results(CSV_FILE, PNG_FILE)
+    analyze_and_plot_results(CSV_FILE, PNG_FILE, update_readme=not mock)
 
 def main():
     parser = argparse.ArgumentParser(description="SymptomCheck-Mini Multi-Turn Evaluation Benchmark")

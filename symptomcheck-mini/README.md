@@ -6,9 +6,9 @@
 [![Groq](https://img.shields.io/badge/Groq-llama--3.3--70b--versatile-orange.svg)](https://groq.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**SymptomCheck-Mini** is a lightweight, open-source clinical AI benchmark and interactive web application powered by **Groq (`llama-3.3-70b-versatile`)**, **FastAPI**, and **Streamlit**. It evaluates how different Large Language Model (LLM) prompting strategies impact differential diagnosis (DDx) accuracy and clinical history-taking thoroughness.
+**SymptomCheck-Mini** is a lightweight, open-source clinical AI benchmark and interactive web application powered by **Groq (`openai/gpt-oss-120b`)**, **FastAPI**, and **Streamlit**. It evaluates how different Large Language Model (LLM) prompting strategies impact differential diagnosis (DDx) accuracy and clinical history-taking thoroughness.
 
-By benchmarking **Base Zero-Shot**, **Structured OPQRST Inquiry**, and **Dynamic Adaptive Prompting** across 18 synthetic clinical cases with automated LLM-as-a-judge auto-rating, this repository demonstrates how structured history-taking dramatically improves diagnostic precision while enforcing clinical safety controls.
+By benchmarking **Base Zero-Shot**, **Structured OPQRST Inquiry**, and **Dynamic Adaptive Prompting** across 18 synthetic clinical cases with automated LLM-as-a-judge auto-rating, this repository tests whether structured history-taking improves diagnostic accuracy compared with answering straight away.
 
 ---
 
@@ -30,7 +30,7 @@ flowchart TD
             DYN["3. Dynamic Arm\n(dynamic_prompt.py)"]
         end
 
-        CLIENT_LLM["LLMClient Wrapper\nGroq llama-3.3-70b-versatile\n(backend/llm_client.py)"]
+        CLIENT_LLM["LLMClient Wrapper\nGroq openai/gpt-oss-120b\n(backend/llm_client.py)"]
         MODELS["Pydantic Schemas\n(backend/models.py)"]
     end
 
@@ -65,9 +65,9 @@ flowchart TD
 3. **Dynamic Arm (`dynamic`)**:
    - *Adaptive Agency*: Gives the model agency over follow-up questioning, requiring at least 3 clarifying questions before outputting the 5-item DDx JSON.
 
-### Why Structured Interviews Win
+### The Hypothesis
 
-Clinical research demonstrates that LLMs often jump prematurely to diagnostic conclusions when presented with incomplete chief complaints (premature closure bias). Systematic, structured history-taking enforces comprehensive information gathering across key diagnostic axes, reducing missing information and significantly boosting Top-1 and Top-5 diagnostic accuracy.
+LLMs can jump to diagnostic conclusions when given an incomplete chief complaint (premature closure). The hypothesis tested here is that structured history-taking gathers the missing information and improves Top-1 and Top-5 accuracy. With only 18 mostly mild, primary-care cases, this benchmark is small: treat the results as a demonstration of the method, not as evidence either way, and check the p-values before drawing conclusions.
 
 > ℹ️ **Citation & Attribution**:
 > This project is inspired by the research methodology in the **SymptomAI** paper (*"Evaluating Large Language Models for Clinical Symptom Checking"*, [arXiv:2605.04012](https://arxiv.org/abs/2605.04012)).
@@ -78,17 +78,17 @@ Clinical research demonstrates that LLMs often jump prematurely to diagnostic co
 
 ## 📊 Evaluation Benchmark Results
 
-Below is the accuracy benchmark comparing Top-5 diagnostic recall across the 3 strategy arms (evaluated on 18 synthetic cases using Groq `llama-3.3-70b-versatile`):
+Top-5 diagnostic recall across the 3 strategy arms on the 18 synthetic cases. Error bars are 95% confidence intervals.
 
 ![Accuracy by Arm](eval/results/accuracy_by_arm.png)
 
 ### Summary Benchmark Metrics
 
-| Arm | Total Cases | Top-1 Accuracy | Top-5 Accuracy | Avg Turns | p-value vs Base |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Base** | 18 | 55.6% | 77.8% | 1.0 | N/A (control) |
-| **Structured** | 18 | 55.6% | 77.8% | 5.0 | 1.0000 |
-| **Dynamic** | 18 | 55.6% | 77.8% | 3.0 | 1.0000 |
+A case counts as a hit when the ground-truth diagnosis appears in the arm's differential: exact name matches are scored directly, and synonyms are judged by an LLM judge (`eval/auto_rater_prompt.py`).
+
+<!-- RESULTS:START -->
+_Results are being regenerated after fixes to the scoring code; this table is filled in automatically by `eval/run_eval.py`._
+<!-- RESULTS:END -->
 
 ---
 

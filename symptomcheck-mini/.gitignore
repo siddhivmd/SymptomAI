@@ -23,3 +23,6 @@ ENV/
 Thumbs.db
 web/dist/
 node_modules/
+
+# Mock-mode benchmark output (never published)
+eval/results/mock/

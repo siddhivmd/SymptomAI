@@ -31,4 +31,5 @@ Educational AI symptom checker + benchmark comparing 3 prompting "arms" (base, s
 - Backend env: `GROQ_API_KEY`, `ALLOWED_ORIGINS` (CORS, comma-separated), `MAX_MESSAGE_CHARS`, `MAX_MESSAGES`, `MAX_PATIENT_TURNS` (forces final DDx)
 - `LLMClient.generate` raises `LLMError` on provider failure; `/chat` maps it to HTTP 502
 - Secrets only via env (`.env` locally, see `.env.example`); never commit keys
+- Eval: results are cached per agent model in `completed_runs.json`; `results.csv` is rebuilt from it and the README table between `<!-- RESULTS:START/END -->` is auto-written. Mock runs go to git-ignored `eval/results/mock/`. Auto-rater scores only exact name matches itself; everything else goes to the LLM judge (never add word-overlap matching)
 - Always keep the "educational demo, not medical advice" disclaimers

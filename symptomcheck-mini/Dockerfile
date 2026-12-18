@@ -17,9 +17,9 @@ COPY requirements-backend.txt .
 RUN pip install -r requirements-backend.txt
 
 COPY backend/ ./backend/
-# Data served by /api/cases and /api/results.
-COPY eval/synthetic_cases.json ./eval/
-COPY eval/results/results.csv ./eval/results/
+# Data served by /api/cases and /api/results (.dockerignore keeps only these files;
+# results.csv may be absent until the benchmark has run, and /api/results then returns 404).
+COPY eval/ ./eval/
 
 RUN useradd --create-home --uid 10001 app && chown -R app /app
 USER app
