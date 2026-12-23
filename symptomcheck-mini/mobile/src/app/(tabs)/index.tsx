@@ -1,4 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import * as Crypto from "expo-crypto";
 import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -56,6 +57,7 @@ export default function ConsultationScreen() {
 
   const [armChoice, setArmChoice] = useState<ArmChoice>("random");
   const [arm, setArm] = useState<Arm>(randomArm);
+  const [consultationId, setConsultationId] = useState(() => Crypto.randomUUID());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [ddx, setDdx] = useState<DDxResult | null>(null);
   const [plain, setPlain] = useState<PlainExplanation | null>(null);
@@ -73,6 +75,7 @@ export default function ConsultationScreen() {
     setDdx(null);
     setPlain(null);
     setRedFlags([]);
+    setConsultationId(Crypto.randomUUID());
     setError(null);
     setInput("");
     setArm(choice === "random" ? randomArm() : choice);
@@ -100,7 +103,7 @@ export default function ConsultationScreen() {
     setError(null);
     setBusy(true);
     try {
-      const res = await sendChat(arm, history);
+      const res = await sendChat(arm, history, consultationId);
       markOnline();
       setMessages([...history, { role: "assistant", content: res.message }]);
       setRedFlags(res.red_flags ?? []);
@@ -254,6 +257,10 @@ export default function ConsultationScreen() {
                 </Pressable>
               ))}
             </View>
+            <Text style={[styles.privacyNote, { color: t.muted }]}>
+              Conversations may be saved anonymously to improve this research project. Please don’t include your name or
+              contact details.
+            </Text>
             <Pressable
               onPress={() => Linking.openURL(REPO_URL).catch(() => {})}
               accessibilityRole="link"
@@ -340,6 +347,7 @@ const styles = StyleSheet.create({
   examples: { gap: 8, alignSelf: "stretch" },
   example: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
   exampleText: { fontSize: 14 },
+  privacyNote: { fontSize: 12, lineHeight: 17, textAlign: "center", marginTop: 18 },
   ghLink: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 18 },
   ghText: { fontSize: 12, textDecorationLine: "underline" },
   msg: { maxWidth: "85%" },

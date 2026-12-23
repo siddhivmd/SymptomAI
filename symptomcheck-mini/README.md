@@ -247,6 +247,28 @@ Checks: `npm run typecheck`, `npm run lint`, `npx expo-doctor`.
 
 ---
 
+### Option E: Anonymous Consultation Storage (Supabase, optional)
+
+The backend can save each consultation (messages, final differential, emergency flags, prompting arm) to a free Supabase Postgres database for later analysis. It is **off unless configured**, and the app works the same without it.
+
+1. Create a free project at [supabase.com](https://supabase.com/).
+2. Open **SQL Editor → New query**, paste the contents of `supabase/migrations/20261223000000_consultations.sql`, and click **Run**.
+3. In **Project Settings → API**, copy the **Project URL** and the **service_role** secret key.
+4. Set them as environment variables on the backend host only (never in the web or mobile app):
+   ```env
+   SUPABASE_URL=https://your-project.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+   ```
+5. Restart the backend. The log line `Consultation storage enabled (Supabase).` confirms it.
+
+How it works and what is stored:
+- Each consultation gets a random ID in the client; every reply updates one row in the `consultations` table. Saving runs after the reply is sent, so a database problem never slows or breaks a chat.
+- **No IP addresses, names or accounts are stored.** The apps tell users that conversations may be saved anonymously and ask them not to include personal details.
+- Row-level security is on with no policies, so the public `anon` key can neither read nor write the table; only the backend's service-role key can.
+- View the data in the Supabase **Table Editor**, or query it, for example `select arm, count(*) filter (where complete) from consultations group by arm;`.
+
+---
+
 ## ⚠️ PROMINENT MEDICAL DISCLAIMER
 
 > [!CAUTION]

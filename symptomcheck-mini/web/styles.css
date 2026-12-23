@@ -216,6 +216,7 @@ select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset:
   cursor: pointer;
 }
 .chip:hover { border-color: var(--accent); }
+.privacy-note { margin: 1.25rem auto 0; max-width: 440px; }
 .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .emergency {

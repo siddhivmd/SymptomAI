@@ -47,13 +47,14 @@ export function checkHealth(): Promise<HealthResponse> {
   return request<HealthResponse>("/health", {}, HEALTH_TIMEOUT_MS);
 }
 
-export function sendChat(arm: Arm, messages: ChatMessage[]): Promise<ChatResponse> {
+/** consultationId: random UUID per consultation, so the backend can log all turns as one anonymous record. */
+export function sendChat(arm: Arm, messages: ChatMessage[], consultationId: string): Promise<ChatResponse> {
   return request<ChatResponse>(
     "/chat",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ arm, messages }),
+      body: JSON.stringify({ arm, messages, consultation_id: consultationId, client: "mobile" }),
     },
     CHAT_TIMEOUT_MS,
   );

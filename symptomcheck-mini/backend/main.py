@@ -8,7 +8,8 @@ import logging
 sys.path.insert(0, os.path.dirname(__file__))
 
 from typing import List, Dict, Any, Optional, Literal
-from fastapi import FastAPI, HTTPException, Request
+from uuid import UUID
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -21,6 +22,7 @@ from models import (
 )
 from llm_client import LLMClient, LLMError, SCAFFOLD_MODEL
 from safety import RedFlag, detect_red_flags
+from storage import ConsultationStore
 from agents import BaseAgent, StructuredAgent, DynamicAgent
 from agents.base_prompt import SYSTEM_PROMPT as BASE_PROMPT
 from agents.structured_prompt import SYSTEM_PROMPT as STRUCTURED_PROMPT
@@ -66,6 +68,9 @@ agents = {
     PromptArm.DYNAMIC: DynamicAgent(llm_client)
 }
 
+# Anonymous consultation log in Supabase; a no-op unless SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are set.
+store = ConsultationStore()
+
 SYSTEM_PROMPTS = {
     "base": BASE_PROMPT,
     "structured": STRUCTURED_PROMPT,
@@ -90,6 +95,10 @@ class ChatTurn(BaseModel):
 class ChatInputPayload(BaseModel):
     arm: Literal["base", "structured", "dynamic"] = "base"
     messages: List[ChatTurn] = Field(min_length=1, max_length=MAX_MESSAGES)
+    # Random id the client generates per consultation, so every turn updates one stored row.
+    # Optional: requests without it are answered but not stored.
+    consultation_id: Optional[UUID] = None
+    client: Literal["web", "mobile", "streamlit", "unknown"] = "unknown"
 
 FINALIZE_INSTRUCTION = f"""
 
@@ -179,7 +188,7 @@ def health_check():
 
 @app.post("/chat", response_model=ChatOutputPayload)
 @limiter.limit("10/minute")
-async def chat_endpoint(request: Request, payload: ChatInputPayload):
+async def chat_endpoint(request: Request, payload: ChatInputPayload, background_tasks: BackgroundTasks):
     """
     POST /chat: Selects prompt by arm, calls LLMClient.generate(),
     returns assistant message and 'complete' flag if valid DDx JSON is returned.
@@ -222,6 +231,21 @@ async def chat_endpoint(request: Request, payload: ChatInputPayload):
 
     if ddx_res:
         explanation = await explain_in_plain_language(ddx_res)
+
+    if payload.consultation_id and store.enabled:
+        # Runs after the response is sent; failures are logged inside the store.
+        background_tasks.add_task(
+            store.save_consultation,
+            consultation_id=str(payload.consultation_id),
+            client=payload.client,
+            arm=payload.arm,
+            model="mock" if llm_client.use_mock else llm_client.model_name,
+            messages=messages_dicts + [{"role": "assistant", "content": response_text}],
+            complete=complete,
+            ddx_result=ddx_res.model_dump() if ddx_res else None,
+            explanation=explanation.model_dump() if explanation else None,
+            red_flags=[f.id for f in red_flags],
+        )
 
     return ChatOutputPayload(
         message=response_text,

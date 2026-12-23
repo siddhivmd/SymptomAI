@@ -27,10 +27,21 @@
   }
   const API_BASE = resolveApiBase();
 
+  // Random v4 UUID for the consultation log. Uses getRandomValues (not randomUUID) because
+  // randomUUID only exists on HTTPS pages, and these ids must be unguessable.
+  function newConsultationId() {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
   // --- State ---------------------------------------------------------------
   const state = {
     armChoice: "random",
     arm: randomArm(),
+    consultationId: newConsultationId(),
     messages: [],      // { role: "patient" | "assistant", content }
     ddx: null,
     explanation: null,  // plain-language rewrite of ddx, when the backend provides one
@@ -324,7 +335,7 @@
       const res = await fetchWithTimeout(`${API_BASE}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ arm: state.arm, messages: state.messages }),
+        body: JSON.stringify({ arm: state.arm, messages: state.messages, consultation_id: state.consultationId, client: "web" }),
       }, CHAT_TIMEOUT_MS);
 
       if (res.status === 429) throw new Error("Rate limit reached (10 messages per minute). Wait a moment and try again.");
@@ -367,6 +378,7 @@
     state.explanation = null;
     state.redFlags = [];
     renderEmergency();
+    state.consultationId = newConsultationId();
     state.arm = state.armChoice === "random" ? randomArm() : state.armChoice;
     clearError();
     el.input.value = "";
